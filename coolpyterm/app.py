@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtCore import QByteArray, Qt
+from PySide6.QtCore import QByteArray, QEvent, Qt
 from PySide6.QtGui import QAction, QActionGroup, QFont, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QFontDialog, QMainWindow, QMessageBox, QTabWidget,
@@ -30,6 +30,10 @@ class MainWindow(QMainWindow):
         self.tabs.tabCloseRequested.connect(self.close_tab)
         self.tabs.currentChanged.connect(self._focus_current)
         self.setCentralWidget(self.tabs)
+        self.setContentsMargins(0, 0, 0, 0)
+        self.tabs.setContentsMargins(0, 0, 0, 0)
+        self._chrome_before_fs = True
+        self._in_fs = False
         self.setStyleSheet("QMainWindow { background: #000; } QTabWidget::pane { border: 0; }")
         self._build_menus()
         if self.settings.window_geometry:
@@ -46,6 +50,9 @@ class MainWindow(QMainWindow):
         a.setCheckable(checkable)
         a.triggered.connect(slot)
         menu.addAction(a)
+        # Also attach to the window: actions that live only in a hidden menu bar
+        # lose their shortcuts on Linux, which made "hide menu" a one-way trip.
+        self.addAction(a)
         return a
 
     def _build_menus(self):
@@ -86,7 +93,10 @@ class MainWindow(QMainWindow):
         self._act(v, "Smaller Font", lambda: self.font_step(-1), f"{MOD}+-")
         v.addSeparator()
         self._act(v, "Hide Menu and Tabs", self.toggle_chrome, f"{MOD}+M")
-        self._act(v, "Full Screen", self.toggle_fullscreen, "F11")
+        fs = self._act(v, "Full Screen", self.toggle_fullscreen, "F11")
+        fs.setShortcuts([QKeySequence("F11"), QKeySequence(f"{MOD}+F")])
+        self._act(v, "Next Tab", lambda: self._cycle_tab(1), "Ctrl+PgDown")
+        self._act(v, "Previous Tab", lambda: self._cycle_tab(-1), "Ctrl+PgUp")
 
         h = mb.addMenu("&Help")
         self._act(h, "About CoolPyTerm", self.about)
@@ -224,13 +234,38 @@ class MainWindow(QMainWindow):
         self.settings.font_px = max(8, min(72, self.settings.font_px + d * 2))
         self._reapply()
 
-    def toggle_chrome(self):
-        vis = not self.menuBar().isVisible()
+    def _cycle_tab(self, d: int):
+        n = self.tabs.count()
+        if n > 1:
+            self.tabs.setCurrentIndex((self.tabs.currentIndex() + d) % n)
+
+    def _set_chrome(self, vis: bool):
         self.menuBar().setVisible(vis)
         self.tabs.tabBar().setVisible(vis)
 
+    def toggle_chrome(self):
+        self._set_chrome(not self.menuBar().isVisible())
+
     def toggle_fullscreen(self):
+        """True full screen: no window frame, menu bar or tab bar.
+        Chrome is handled in changeEvent, so WM-driven full screen (ChromeOS
+        full-screen key, macOS green button, GNOME/KDE shortcuts) behaves the same."""
         self.showNormal() if self.isFullScreen() else self.showFullScreen()
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() == QEvent.Type.WindowStateChange:
+            fs = bool(self.windowState() & Qt.WindowState.WindowFullScreen)
+            if fs and not self._in_fs:
+                self._in_fs = True
+                self._chrome_before_fs = self.menuBar().isVisible()
+                self._set_chrome(False)
+            elif not fs and self._in_fs:
+                self._in_fs = False
+                self._set_chrome(self._chrome_before_fs)
+            t = self._cur()
+            if t:
+                t.setFocus()
 
     def about(self):
         QMessageBox.about(self, "About CoolPyTerm",

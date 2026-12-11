@@ -71,8 +71,9 @@ View > CRT Effects… changes everything live. Ctrl+Shift+E toggles all effects.
 | Ctrl+Shift+T | New local shell |
 | Ctrl+Shift+D / W | Duplicate / close tab |
 | Ctrl+Shift+= / - | Font size |
-| Ctrl+Shift+M | Hide menu and tabs |
-| F11 | Full screen |
+| F11 or Ctrl+Shift+F | True full screen: no frame, menu or tabs, and the mouse pointer hides while you type. Press again to restore. The OS's own full-screen control (the ChromeOS full-screen key, the macOS green button) does the same |
+| Ctrl+Shift+M | Hide / show menu and tabs (windowed) |
+| Ctrl+PgUp / PgDn | Previous / next tab (works in full screen) |
 | Ctrl+Shift+C / V | Copy / paste (Cmd+C / V on macOS) |
 | Shift+PgUp / PgDn, wheel | Scrollback |
 

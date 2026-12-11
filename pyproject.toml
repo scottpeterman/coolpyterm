@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "coolpyterm"
-version = "0.3.0"
+version = "0.3.1"
 description = "Retro CRT terminal (amber, green, paper-white, DOS) with SSH and local shells, rendered with OpenGL"
 readme = "README.md"
 requires-python = ">=3.10"

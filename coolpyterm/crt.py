@@ -181,7 +181,7 @@ class CRTTerminal(QOpenGLWidget):
         self.settings = settings
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_InputMethodEnabled, True)
-        self.setMouseTracking(False)
+        self.setMouseTracking(True)      # needed to un-hide the cursor on move
         self.setMinimumSize(320, 200)
 
         self.renderer = Renderer()
@@ -322,7 +322,13 @@ class CRTTerminal(QOpenGLWidget):
     def focusNextPrevChild(self, nxt: bool) -> bool:
         return False
 
+    def _fullscreen(self) -> bool:
+        w = self.window()
+        return bool(w and w.isFullScreen())
+
     def keyPressEvent(self, e):
+        if self._fullscreen():
+            self.setCursor(Qt.CursorShape.BlankCursor)   # hide pointer while typing
         mods = e.modifiers()
         shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
         # Copy / paste: Ctrl+Shift+C/V (Cmd+C/V on macOS)
@@ -402,6 +408,8 @@ class CRTTerminal(QOpenGLWidget):
             self._dirty = True
 
     def mouseMoveEvent(self, e):
+        if self.cursor().shape() == Qt.CursorShape.BlankCursor:
+            self.unsetCursor()
         if self._sel_anchor is not None and e.buttons() & Qt.MouseButton.LeftButton:
             self._selection = (self._sel_anchor, self._cell_from_pos(e.position()))
             self._dirty = True

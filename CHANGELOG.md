@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+- F11 or Ctrl+Shift+F (for keyboards without F-keys, e.g. Chromebooks) is now true full screen: it hides the window frame, menu bar and tab bar, hides the mouse pointer while typing (it returns when the mouse moves), and restores the previous layout on exit. Full screen started by the OS (the ChromeOS full-screen key, the macOS green button) gets the same treatment.
+- Fixed: hiding the menu bar (Ctrl+Shift+M) disabled every menu shortcut on Linux, including the one to show it again.
+- Ctrl+PgUp / Ctrl+PgDn switch tabs, including in full screen.
+
 ## 0.3.0
 
 Complete rewrite.
