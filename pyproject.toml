@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "coolpyterm"
+version = "0.3.0"
+description = "Retro CRT terminal (amber, green, paper-white, DOS) with SSH and local shells, rendered with OpenGL"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [{ name = "Scott Peterman" }]
+keywords = ["terminal", "ssh", "crt", "retro", "opengl", "pyside6", "terminal-emulator"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: X11 Applications :: Qt",
+    "Intended Audience :: End Users/Desktop",
+    "Intended Audience :: System Administrators",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Terminals :: Terminal Emulators/X Terminals",
+    "Topic :: System :: Networking",
+]
+dependencies = [
+    "PySide6>=6.5",
+    "PyOpenGL>=3.1.7",
+    "pyte>=0.8.2",
+    "paramiko==4.0.0",
+    "pywinpty>=2.0; sys_platform == 'win32'",
+]
+
+[project.urls]
+Homepage = "https://github.com/scottpeterman/coolpyterm"
+Repository = "https://github.com/scottpeterman/coolpyterm"
+Issues = "https://github.com/scottpeterman/coolpyterm/issues"
+Changelog = "https://github.com/scottpeterman/coolpyterm/blob/main/CHANGELOG.md"
+
+[project.scripts]
+coolpyterm = "coolpyterm.app:main"
+
+[project.gui-scripts]
+coolpyterm-gui = "coolpyterm.app:main"
+
+[tool.setuptools]
+packages = ["coolpyterm"]
