@@ -22,12 +22,24 @@ COLOR_INDEX["brightyellow"] = 11
 
 
 class TermScreen(pyte.HistoryScreen):
-    """HistoryScreen + alternate screen buffer + process-input callback."""
+    """HistoryScreen + alternate screen buffer + process-input callback.
+
+    Scrollback is a read-only viewport over history.top + buffer. pyte's
+    prev_page/next_page are not used: they shuffle lines through the live
+    buffer, so any output snapped the view back and scroll regions leaked
+    into history.
+
+    Lines get a global number G that never changes while the line exists:
+    screen row y is G = pushed + y, history.top[i] is G = pushed - len(top) + i.
+    Selections are kept in G so they stay on their text while output scrolls.
+    """
 
     def __init__(self, columns: int, lines: int, history: int = 3000):
         self.palette_override: dict[int, tuple[int, int, int]] = {}   # OSC 4
         self._last_char = ""
         self._alt_saved = None
+        self.pushed = 0                # lines ever pushed into history.top
+        self.view_offset = 0           # lines scrolled back from live (0 = live)
         super().__init__(columns, lines, history=history, ratio=0.5)
         self.respond = None            # callable(str) for DA/DSR replies
         self.title = ""
@@ -36,6 +48,64 @@ class TermScreen(pyte.HistoryScreen):
         super().reset()
         self.palette_override.clear()
         self._last_char = ""
+        self.view_offset = 0
+
+    # --- scrollback
+    def _push_history(self, line) -> None:
+        self.history.top.append(line)
+        self.pushed += 1
+        if self.view_offset:
+            # Hold the view on the same text while output arrives underneath.
+            self.view_offset = min(self.view_offset + 1, len(self.history.top))
+
+    def index(self) -> None:
+        # xterm rule: only lines leaving a scroll region that starts at the top
+        # of the primary screen go to scrollback (not vim/less/tmux regions,
+        # not the alternate screen).
+        top, bottom = self.margins or (0, self.lines - 1)
+        if self.cursor.y == bottom and top == 0 and self._alt_saved is None:
+            self._push_history(self.buffer[top])
+        pyte.Screen.index(self)
+
+    def reverse_index(self) -> None:
+        pyte.Screen.reverse_index(self)    # no bottom-history paging queue
+
+    def erase_in_display(self, how: int = 0, *args, **kwargs) -> None:
+        super().erase_in_display(how, *args, **kwargs)
+        if how == 3:                       # clear scrollback (`clear`, Cmd+K)
+            self.view_offset = 0
+
+    @property
+    def history_len(self) -> int:
+        return len(self.history.top)
+
+    @property
+    def view_base(self) -> int:
+        """G of the top row of the viewport."""
+        return self.pushed - self.view_offset
+
+    def scroll_view(self, delta: int) -> bool:
+        """Positive = back into history. Returns True if the view moved."""
+        if self._alt_saved is not None:
+            return False
+        new = max(0, min(self.view_offset + delta, len(self.history.top)))
+        if new == self.view_offset:
+            return False
+        self.view_offset = new
+        return True
+
+    def scroll_to(self, offset: int) -> bool:
+        return self.scroll_view(offset - self.view_offset)
+
+    def line_at(self, g: int):
+        """Line for global line number g (blank if it fell out of history)."""
+        if g >= self.pushed:
+            return self.buffer[g - self.pushed]
+        i = g - (self.pushed - len(self.history.top))
+        return self.history.top[i] if 0 <= i else _BLANK_LINE
+
+    def view_line(self, y: int):
+        return self.line_at(self.view_base + y)
 
     def draw(self, data: str) -> None:
         super().draw(data)
@@ -141,6 +211,7 @@ class TermScreen(pyte.HistoryScreen):
             if self._alt_saved is None:
                 if 1049 in modes:
                     self.save_cursor()
+                self.view_offset = 0
                 self._alt_saved = {y: dict(line) for y, line in self.buffer.items()}
                 self.buffer.clear()
                 self.dirty.update(range(self.lines))
@@ -170,11 +241,12 @@ class TermScreen(pyte.HistoryScreen):
         instead of pyte's default of deleting from the top of the screen."""
         lines = lines or self.lines
         columns = columns or self.columns
+        self.view_offset = 0
         if lines < self.lines and self._alt_saved is None:
             excess = self.cursor.y - (lines - 1)
             if excess > 0:
                 for y in range(excess):
-                    self.history.top.append(self.buffer[y])
+                    self._push_history(self.buffer[y])
                 shifted = {y - excess: self.buffer[y] for y in range(excess, self.lines) if y in self.buffer}
                 self.buffer.clear()
                 self.buffer.update(shifted)
@@ -192,8 +264,20 @@ class TermScreen(pyte.HistoryScreen):
         return DECCKM in self.mode
 
     @property
+    def in_alt_screen(self) -> bool:
+        return self._alt_saved is not None
+
+    @property
     def scrolled_back(self) -> bool:
-        return self.history.position < self.history.size
+        return self.view_offset > 0
+
+
+class _BlankLine(dict):
+    def __missing__(self, key):
+        return pyte.screens.Char(" ")
+
+
+_BLANK_LINE = _BlankLine()
 
 
 def _parse_color(spec: str):
@@ -391,7 +475,7 @@ class Renderer:
         sel = _normalize_selection(selection)
 
         for y in range(rows):
-            line = screen.buffer[y]
+            line = screen.view_line(y)
             x = 0
             top = oy + y * ch
             while x < cols:
@@ -441,7 +525,43 @@ class Renderer:
                 if c.strikethrough:
                     p.fillRect(QRectF(left, top + ch / 2, width, max(1.0, ch / 14)), fg)
                 x = x2
+        if screen.scrolled_back:
+            self._draw_scroll_indicator(p, screen, ox, oy)
         p.end()
+
+    def _draw_scroll_indicator(self, p: QPainter, screen: TermScreen, ox: float, oy: float) -> None:
+        """Drawn into the text image, so it gets the same phosphor, bloom,
+        curvature and scanlines as the terminal. Only shown while scrolled back."""
+        cw, ch = self.cell_w, self.cell_h
+        cols, rows = screen.columns, screen.lines
+        fg = self.default_fg if not self.mono else QColor(220, 220, 220)
+        bg = self.default_bg if not self.mono else QColor(0, 0, 0)
+
+        # tmux copy-mode style position tag, reverse video, top-right cells
+        tag = f"[{screen.view_offset}/{screen.history_len}]"
+        n = min(len(tag), cols)
+        tag = tag[-n:]
+        left = ox + (cols - n) * cw
+        p.fillRect(QRectF(left, oy, n * cw, ch), fg)
+        p.setFont(self.font)
+        p.setPen(bg)
+        for i, c in enumerate(tag):
+            p.drawText(QPointF(left + i * cw, oy + self.ascent), c)
+
+        # Thin rail in the right margin: dim track, bright thumb
+        gap = max(2.0, cw * 0.35)
+        bar_w = max(2.0, cw * 0.3)
+        x = ox + cols * cw + gap
+        if x + bar_w > p.device().width():
+            return
+        track_h = rows * ch
+        total = screen.history_len + rows
+        thumb_h = max(ch, track_h * rows / total)
+        thumb_y = oy + (track_h - thumb_h) * (screen.history_len - screen.view_offset) / max(1, screen.history_len)
+        track = QColor(fg)
+        track.setAlphaF(0.18)
+        p.fillRect(QRectF(x, oy, bar_w, track_h), track)
+        p.fillRect(QRectF(x, thumb_y, bar_w, thumb_h), fg)
 
     def cell_at(self, px: float, py: float, origin, screen: TermScreen):
         x = int((px - origin[0]) // self.cell_w)
@@ -472,13 +592,14 @@ def _in_selection(sel, x, y) -> bool:
 
 
 def selection_text(screen: TermScreen, sel) -> str:
+    """sel is in global line numbers (see TermScreen)."""
     sel = _normalize_selection(sel)
     if not sel:
         return ""
     x1, y1, x2, y2 = sel
     out = []
     for y in range(y1, y2 + 1):
-        line = screen.buffer[y]
+        line = screen.line_at(y)
         a = x1 if y == y1 else 0
         b = x2 if y == y2 else screen.columns - 1
         out.append("".join(line[x].data for x in range(a, b + 1)).rstrip())

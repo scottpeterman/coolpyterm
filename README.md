@@ -75,7 +75,9 @@ View > CRT Effects… changes everything live. Ctrl+Shift+E toggles all effects.
 | Ctrl+Shift+M | Hide / show menu and tabs (windowed) |
 | Ctrl+PgUp / PgDn | Previous / next tab (works in full screen) |
 | Ctrl+Shift+C / V | Copy / paste (Cmd+C / V on macOS) |
-| Shift+PgUp / PgDn, wheel | Scrollback |
+| Wheel, Shift+PgUp / PgDn | Scrollback (3 lines per notch, trackpads scroll smoothly). A `[offset/total]` tag and a thin rail appear while scrolled back; output keeps arriving underneath without moving the view |
+| Shift+Home / End | Top of scrollback / back to live. Typing or pasting also returns to live |
+| Wheel in full-screen apps | less, man, vim, htop: sends Up/Down, since the alternate screen has no scrollback |
 
 Selecting text copies it. Middle-click pastes. Double-click selects a word.
 

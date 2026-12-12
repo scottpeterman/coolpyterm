@@ -205,6 +205,7 @@ class CRTTerminal(QOpenGLWidget):
         self._acc = [0, 0]
         self._ping = 0
         self._tex_size = (0, 0)
+        self._wheel_acc = 0.0
 
         self._frame_timer = QTimer(self)
         self._frame_timer.timeout.connect(self._tick)
@@ -339,9 +340,21 @@ class CRTTerminal(QOpenGLWidget):
         if copy_mod and e.key() == Qt.Key.Key_V:
             self.paste()
             return
-        if shift and e.key() in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown):
-            self._scroll(1 if e.key() == Qt.Key.Key_PageUp else -1)
-            return
+        if shift and not self.screen.in_alt_screen:
+            page = max(1, self.screen.lines - 1)
+            k = e.key()
+            if k == Qt.Key.Key_PageUp:
+                self._scroll(page)
+                return
+            if k == Qt.Key.Key_PageDown:
+                self._scroll(-page)
+                return
+            if k == Qt.Key.Key_Home and self.screen.history_len:
+                self._scroll(self.screen.history_len)
+                return
+            if k == Qt.Key.Key_End and self.screen.scrolled_back:
+                self._scroll_to_live()
+                return
         if not self.alive:
             if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self._started:
                 self.feeder.feed("\x1b[2J\x1b[H")
@@ -350,10 +363,12 @@ class CRTTerminal(QOpenGLWidget):
         s = key_to_bytes(e, self.screen.app_cursor)
         if s:
             self._selection = None
+            self._scroll_to_live()
             self._send(s.encode("utf-8"))
 
     def inputMethodEvent(self, e):
         if e.commitString():
+            self._scroll_to_live()
             self._send(e.commitString().encode("utf-8"))
         e.accept()
 
@@ -364,6 +379,7 @@ class CRTTerminal(QOpenGLWidget):
         text = text.replace("\r\n", "\r").replace("\n", "\r")
         if (2004 << 5) in self.screen.mode:
             text = "\x1b[200~" + text + "\x1b[201~"
+        self._scroll_to_live()
         self._send(text.encode("utf-8"))
 
     def copy_selection(self) -> None:
@@ -371,17 +387,50 @@ class CRTTerminal(QOpenGLWidget):
         if t:
             QGuiApplication.clipboard().setText(t)
 
-    def _scroll(self, direction: int) -> None:
-        if direction > 0:
-            self.screen.prev_page()
-        else:
-            self.screen.next_page()
-        self._dirty = True
+    WHEEL_LINES = 3          # per 120-unit notch, the usual desktop default
+
+    def _scroll(self, lines: int) -> None:
+        """Positive = back into history."""
+        if self.screen.scroll_view(lines):
+            self._dirty = True
+
+    def _scroll_to_live(self) -> None:
+        if self.screen.scrolled_back:
+            self.screen.scroll_to(0)
+            self._dirty = True
 
     def wheelEvent(self, e):
-        dy = e.angleDelta().y()
-        if dy:
-            self._scroll(1 if dy > 0 else -1)
+        # Trackpads (macOS, ChromeOS) send pixelDelta; mice send angleDelta.
+        pd = e.pixelDelta().y()
+        if pd:
+            self._wheel_acc += pd / (self.renderer.cell_h / max(1.0, self.devicePixelRatioF()))
+        else:
+            self._wheel_acc += e.angleDelta().y() / 120.0 * self.WHEEL_LINES
+        lines = int(self._wheel_acc)
+        if not lines:
+            return
+        self._wheel_acc -= lines
+        if self.screen.in_alt_screen:
+            # No scrollback in full-screen apps: the wheel moves the cursor like
+            # xterm's alternateScroll, so less/man/vim/htop scroll naturally.
+            if self.alive:
+                arrow = ("\x1bO" if self.screen.app_cursor else "\x1b[") + ("A" if lines > 0 else "B")
+                self._send((arrow * min(abs(lines), 50)).encode())
+            return
+        self._scroll(lines)
+
+    def _gcell(self, pos: QPointF):
+        """Cell under pos as (column, global line number)."""
+        x, y = self._cell_from_pos(pos)
+        return x, y + self.screen.view_base
+
+    def _view_selection(self):
+        """Selection translated from global lines to viewport rows for the renderer."""
+        if not self._selection:
+            return None
+        base = self.screen.view_base
+        (x1, y1), (x2, y2) = self._selection
+        return (x1, y1 - base), (x2, y2 - base)
 
     def _cell_from_pos(self, pos: QPointF):
         """Map a widget position through the same curvature as the shader."""
@@ -397,7 +446,7 @@ class CRTTerminal(QOpenGLWidget):
 
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
-            self._sel_anchor = self._cell_from_pos(e.position())
+            self._sel_anchor = self._gcell(e.position())
             self._selection = None
             self._dirty = True
         elif e.button() == Qt.MouseButton.MiddleButton:
@@ -411,7 +460,7 @@ class CRTTerminal(QOpenGLWidget):
         if self.cursor().shape() == Qt.CursorShape.BlankCursor:
             self.unsetCursor()
         if self._sel_anchor is not None and e.buttons() & Qt.MouseButton.LeftButton:
-            self._selection = (self._sel_anchor, self._cell_from_pos(e.position()))
+            self._selection = (self._sel_anchor, self._gcell(e.position()))
             self._dirty = True
 
     def mouseReleaseEvent(self, e):
@@ -424,8 +473,8 @@ class CRTTerminal(QOpenGLWidget):
                 self._dirty = True
 
     def mouseDoubleClickEvent(self, e):
-        x, y = self._cell_from_pos(e.position())
-        line = self.screen.buffer[y]
+        x, y = self._gcell(e.position())
+        line = self.screen.line_at(y)
         def word(cx):
             return line[cx].data.strip() and line[cx].data not in " \t()[]{}<>\"'`,;|"
         if not word(x):
@@ -529,7 +578,8 @@ class CRTTerminal(QOpenGLWidget):
 
         if self._dirty:
             self._dirty = False
-            self.renderer.render(self._img, self.screen, self._origin, self._cursor_on, self._selection)
+            self.renderer.render(self._img, self.screen, self._origin, self._cursor_on,
+                                 self._view_selection())
             GL.glBindTexture(GL.GL_TEXTURE_2D, self._text_tex)
             GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 4)
             ptr = self._img.constBits()

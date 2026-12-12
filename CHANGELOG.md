@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Scrollback rewrite:** the view is now a window onto history instead of pyte's page swapping, so it scrolls by line (3 per wheel notch, smooth on trackpads) and stays put while output arrives. Typing or pasting returns to live.
+- Scrolled-back position shows as a tmux-style `[offset/total]` tag and a thin rail in the margin, drawn through the CRT pipeline.
+- Shift+Home / Shift+End jump to the top of scrollback / back to live.
+- Only lines that scroll off the top of the primary screen go to history (xterm rule): vim/less/tmux scroll regions and the alternate screen no longer fill it with junk. `clear` (ED 3) empties it.
+- In full-screen apps (less, man, vim, htop) the wheel sends Up/Down.
+- Selections stay on their text while scrolling and while output arrives, and can be made in history.
+
 ## 0.3.1
 
 - F11 or Ctrl+Shift+F (for keyboards without F-keys, e.g. Chromebooks) is now true full screen: it hides the window frame, menu bar and tab bar, hides the mouse pointer while typing (it returns when the mouse moves), and restores the previous layout on exit. Full screen started by the OS (the ChromeOS full-screen key, the macOS green button) gets the same treatment.
