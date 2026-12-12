@@ -8,6 +8,7 @@
 - Only lines that scroll off the top of the primary screen go to history (xterm rule): vim/less/tmux scroll regions and the alternate screen no longer fill it with junk. `clear` (ED 3) empties it.
 - In full-screen apps (less, man, vim, htop) the wheel sends Up/Down.
 - Selections stay on their text while scrolling and while output arrives, and can be made in history.
+- Fixed: on HiDPI and fractional-scaling displays (ChromeOS, a second monitor) the first frame used the wrong pixel ratio, so the picture didn't fill the window and the grid changed on the first resize. The font and grid now re-scale whenever the ratio changes.
 
 ## 0.3.1
 

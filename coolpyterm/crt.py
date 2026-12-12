@@ -206,6 +206,7 @@ class CRTTerminal(QOpenGLWidget):
         self._ping = 0
         self._tex_size = (0, 0)
         self._wheel_acc = 0.0
+        self._dpr = 0.0
 
         self._frame_timer = QTimer(self)
         self._frame_timer.timeout.connect(self._tick)
@@ -223,6 +224,7 @@ class CRTTerminal(QOpenGLWidget):
 
     def apply_appearance(self) -> None:
         dpr = self.devicePixelRatioF()
+        self._dpr = dpr
         self.renderer.configure(self.settings.font_family,
                                 round(self.settings.font_px * dpr), self.theme)
         self._relayout()
@@ -234,9 +236,23 @@ class CRTTerminal(QOpenGLWidget):
         f = 0.025 + 0.05 * curv
         return int(w * f), int(h * f)
 
-    def _relayout(self) -> None:
+    def _phys_size(self) -> tuple[int, int]:
+        # Same rounding as Qt's own framebuffer (QSize * qreal rounds), so the
+        # viewport matches it exactly at fractional scales like 1.25.
         dpr = self.devicePixelRatioF()
-        w, h = max(1, int(self.width() * dpr)), max(1, int(self.height() * dpr))
+        return max(1, round(self.width() * dpr)), max(1, round(self.height() * dpr))
+
+    def _sync_dpr(self) -> None:
+        """The device pixel ratio is only final once the window is on its
+        screen (fractional scaling, ChromeOS, a second display), and it can
+        change without any size change. Re-scale the font and the grid when it does."""
+        if self.devicePixelRatioF() != self._dpr:
+            self.apply_appearance()
+        elif self._img is None or (self._img.width(), self._img.height()) != self._phys_size():
+            self._relayout()
+
+    def _relayout(self) -> None:
+        w, h = self._phys_size()
         mx, my = self._margins(w, h)
         cols, rows = self.renderer.grid_for(w, h, mx, my)
         used_w, used_h = cols * self.renderer.cell_w, rows * self.renderer.cell_h
@@ -565,10 +581,14 @@ class CRTTerminal(QOpenGLWidget):
         self._tex_size = (w, h)
 
     def resizeGL(self, w, h):
+        self._sync_dpr()
         self._relayout()
 
     def paintGL(self):
-        if not self._gl_ready or self._img is None:
+        if not self._gl_ready:
+            return
+        self._sync_dpr()
+        if self._img is None:
             return
         now = time.monotonic()
         dt = min(0.1, now - self._last_frame)
